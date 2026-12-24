@@ -1,0 +1,24 @@
+name: Wrong prediction or failure
+description: the kernel did something else than throttleproof predicted, or the program failed
+labels: [bug]
+body:
+  - type: textarea
+    id: output
+    attributes:
+      label: Commands and their full output
+      description: For a wrong prediction, include the output of throttleproof check.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you measure, and how?
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Kernel version, number of processors, container runtime, and what else runs on the machine.
+    validations:
+      required: true

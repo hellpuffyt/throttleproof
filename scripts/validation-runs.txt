@@ -1,0 +1,14 @@
+0 100 0 --cpu-ms 120 --rps 1.5 --threads 2 --split 2 --for 50s
+40 100 0 --cpu-ms 120 --rps 1.5 --threads 2 --split 2 --for 50s
+40 100 40 --cpu-ms 120 --rps 1.5 --threads 2 --split 2 --for 50s
+80 100 0 --cpu-ms 120 --rps 1.5 --threads 2 --split 2 --for 50s
+0 100 0 --cpu-ms 60 --rps 4 --threads 2 --for 50s
+50 100 0 --cpu-ms 60 --rps 4 --threads 2 --for 50s
+5 10 0 --cpu-ms 60 --rps 4 --threads 2 --for 50s
+0 100 0 --cpu-ms 200 --rps 1 --threads 2 --split 2 --for 50s
+50 100 0 --cpu-ms 200 --rps 1 --threads 2 --split 2 --for 50s
+50 100 50 --cpu-ms 200 --rps 1 --threads 2 --split 2 --for 50s
+100 100 0 --cpu-ms 200 --rps 1 --threads 2 --split 2 --for 50s
+0 100 0 --cpu-ms 25 --rps 10 --threads 2 --for 50s
+40 100 0 --cpu-ms 25 --rps 10 --threads 2 --for 50s
+40 100 0 --cpu-ms 25 --rps 10 --threads 1 --for 50s
