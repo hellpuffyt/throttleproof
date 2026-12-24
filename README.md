@@ -87,13 +87,14 @@ simplifications.
 Thirty runs with a limit were measured against a real kernel, in three sets on one laptop. All of them are in
 [docs/validation.md](docs/validation.md):
 
-| Load of the laptop | Median error of p99 | Throttled periods within 10 points |
+| Set | Median error of p99 | Throttled periods within 10 points |
 |---|---|---|
-| lowest | 14% | 10 of 10 runs |
-| high | 22% | 9 of 10 runs |
-| more programs than processors | 52% | 6 of 10 runs |
+| A, before the last changes to the model | 14% | 10 of 10 runs |
+| B, final model, busy laptop | 22% | 9 of 10 runs |
+| C, final model, overloaded laptop | 52% | 6 of 10 runs |
 
-Predictions are usually too low: p99 was in 27 of the 30 runs. Use them to compare settings, not as a promise.
+Predictions are usually too low: p99 was in 27 of the 30 runs, and real requests were slower than the model even
+without a limit. Use them to compare settings, not as a promise.
 
 ## What it does not do
 
@@ -118,7 +119,7 @@ Checked on 24 December 2026.
 |---|---|---|
 | [cfsarmor](https://github.com/OGAbhinavMaurya/cfsarmor) | Finds throttled containers, estimates the penalty from counters, sets a shorter period or a burst | Looks at the limit you have now, not at others |
 | [quota-lens](https://github.com/anshikapundeel/quota-lens) | Records counters and request times, explains the cause, compares before and after | Best for a diagnosis. You have to try a setting to see its effect |
-| [CLOKS](https://github.com/tum-lkn/CLOKS) | Research simulator of whole Kubernetes clusters, with autoscaling, load balancing and CPU limits | Answers cluster questions from a cluster description. No burst |
+| [CLOKS](https://github.com/tum-lkn/CLOKS) | Research simulator of whole Kubernetes clusters. It also predicts request times under CPU limits, from random or recorded arrivals, and its paper tests that | The closest one, and the better choice for autoscaling and load balancing. It has no burst, needs a cluster description, and does not compare itself with `cpu.stat` of your service |
 | [cfsthrottle](https://github.com/v-code01/cfsthrottle) | A measured experiment: limit against latency on a real cluster | Results for one workload, not a tool for yours |
 
 ## Tests
