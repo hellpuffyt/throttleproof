@@ -18,7 +18,8 @@ const usage = `throttleproof predicts what a Linux CPU limit (cgroup quota) does
 
   throttleproof predict   what this limit costs, and what other limits, bursts and threads would do
   throttleproof check     compare the prediction with the kernel's counters of a running service
-  throttleproof burn      run the described work for real under this container's limit, and compare
+  throttleproof burn      run the described work for real under this container's limit, and compare.
+                          It spends the container's CPU quota: not in one that serves users
 
 Add --help to a command for its options.
 `
@@ -40,7 +41,7 @@ func main() {
 	os.Exit(code)
 }
 
-// run returns 0 for yes, 1 for "the target or the comparison failed" and 2 for "no answer".
+// run returns 0 for yes, 1 for "the limit or the comparison failed" and 2 for "no answer".
 func run(args []string, w io.Writer) (int, error) {
 	if len(args) == 0 {
 		fmt.Fprint(w, usage)
@@ -98,7 +99,7 @@ func parseOptions(name string, args []string, w io.Writer) (options, error) {
 		f.Float64Var(&o.limit, "limit", 0, "CPU limit in `CPUs`: 0.5 is Docker's --cpus 0.5 and Kubernetes' 500m")
 		f.Int64Var(&o.periodMS, "period-ms", 100, "quota period in `ms`")
 		f.Int64Var(&o.burstMS, "burst-ms", 0, "burst (cpu.max.burst) in `ms`")
-		f.Float64Var(&o.target, "target-p99", 0, "also find the smallest limit whose p99 is at most this many `ms`")
+		f.Float64Var(&o.target, "target-p99", 0, "also find the smallest limit whose predicted p99 is at most this many `ms`")
 	} else {
 		f.StringVar(&o.cgroup, "cgroup", "/sys/fs/cgroup", "cgroup v2 `directory` with cpu.max and cpu.stat")
 	}
@@ -110,7 +111,9 @@ func parseOptions(name string, args []string, w io.Writer) (options, error) {
 	if err := f.Parse(args); err != nil {
 		return o, err
 	}
-	if o.length == 0 {
+	lengthSet := false
+	f.Visit(func(g *flag.Flag) { lengthSet = lengthSet || g.Name == "for" })
+	if !lengthSet {
 		o.length = 30 * time.Second
 		if name == "predict" && o.rps > 0 {
 			o.length = time.Duration(min(max(20000/o.rps, 30), 600) * float64(time.Second))
@@ -148,7 +151,7 @@ func parseOptions(name string, args []string, w io.Writer) (options, error) {
 			return o, errors.New("--period-ms must be between 1 and 1000")
 		case l.Quota < msec:
 			return o, errors.New("the limit is less than 1 ms per period, which the kernel refuses")
-		case l.Burst < 0 || l.Burst > l.Quota:
+		case o.burstMS < 0 || o.burstMS > l.Quota/msec: // not l.Burst, which can overflow
 			return o, fmt.Errorf("--burst-ms must be between 0 and the quota, %s", ms(l.Quota))
 		}
 	}
@@ -171,24 +174,52 @@ func (o options) requests(length time.Duration) ([]Request, error) {
 	return reqs, nil
 }
 
+// averageUse is how many CPUs the requests keep busy from the first arrival to the last.
+// It is 0 for less than a second of requests: a single crowd is not an average.
+func averageUse(reqs []Request) float64 {
+	last := len(reqs) - 1
+	if reqs[last].At < second {
+		return 0
+	}
+	var total int64
+	for _, r := range reqs[:last] { // the last one brings its work after the measured time
+		total += r.CPU
+	}
+	return float64(total) / float64(reqs[last].At)
+}
+
 // overloaded says whether the work needs more CPU than there is, so that the queue only grows.
-func (o options) overloaded(s Shape, l Limit) bool {
+func overloaded(use float64, s Shape, l Limit) bool {
 	room := float64(min(s.Threads, s.CPUs))
 	if l.Quota > 0 {
 		room = min(room, l.cpus())
 	}
-	return o.trace == "" && o.rps*o.cpuMS/1000 >= room
+	return use >= room
 }
+
+// demand is the exact average for random arrivals, and the measured one for a trace.
+func (o options) demand(reqs []Request) float64 {
+	if o.trace != "" {
+		return averageUse(reqs)
+	}
+	return o.rps * o.cpuMS / 1000
+}
+
+// margin is for advice only and does not touch the model: in 23 of the 30 published runs the real
+// p99 was at most this many times the predicted one. See docs/validation.md.
+const margin = 2
+
+const caution = `
+These are predictions. In 27 of 30 real runs p99 was higher than predicted: 1.1 to 2.1
+times in the median of each set, and 18.6 times at worst. See docs/validation.md.
+`
 
 func predict(o options, reqs []Request, w io.Writer) (int, error) {
 	l, s := o.asLimit(), o.shape
-	if o.overloaded(s, Limit{}) {
+	use := o.demand(reqs)
+	if overloaded(use, s, Limit{}) {
 		return 2, fmt.Errorf("the work needs %.2f CPUs, more than %d threads on %d CPUs have, with or without a limit",
-			o.rps*o.cpuMS/1000, s.Threads, s.CPUs)
-	}
-	var total int64
-	for _, r := range reqs {
-		total += r.CPU
+			use, s.Threads, s.CPUs)
 	}
 	if o.trace == "" {
 		fmt.Fprintf(w, "%g ms of CPU per request, %g requests/s, ", o.cpuMS, o.rps)
@@ -196,15 +227,14 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 		fmt.Fprintf(w, "%d requests from the trace, ", len(reqs))
 	}
 	fmt.Fprintf(w, "%s, %d for each request\n", count(s.Threads, "thread"), s.Split)
-	if span := reqs[len(reqs)-1].At; span >= second {
-		use := float64(total) / float64(span)
+	if use := averageUse(reqs); use > 0 {
 		fmt.Fprintf(w, "average use: %.2f CPU, %.0f%% of the limit\n", use, 100*use/l.cpus())
 	}
 	fmt.Fprintf(w, "\n%-34s %9s %9s   %s\n", "", "p50", "p99", "throttled periods")
 
 	row := func(name string, s Shape, l Limit) int64 {
 		out := Simulate(reqs, s, l)
-		if o.overloaded(s, l) || out.Unfinished > 0 {
+		if overloaded(use, s, l) || out.Unfinished > 0 {
 			fmt.Fprintf(w, "%-34s %s\n", name, "cannot keep up: the queue only grows")
 			return math.MaxInt64
 		}
@@ -233,15 +263,22 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 	}
 
 	code := 0
+	if p99 == math.MaxInt64 {
+		code = 1
+	}
 	if o.target > 0 {
 		target := int64(o.target * 1000)
-		if p99 > target {
+		if p99 > target/margin {
 			code = 1
 		}
-		fmt.Fprintf(w, "\nsmallest limit for a p99 of %g ms (%s period, steps of 0.1 CPU):\n", o.target, ms(l.Period))
-		fmt.Fprintf(w, "  %-32s %s\n", "without burst", o.smallest(reqs, target, false))
-		fmt.Fprintf(w, "  %-32s %s\n", "with a burst as big as the quota", o.smallest(reqs, target, true))
+		fmt.Fprintf(w, "\nsmallest limit for a p99 of %g ms (%s period)\n", o.target, ms(l.Period))
+		fmt.Fprintf(w, "%-34s %9s %9s\n", "", "at least", fmt.Sprintf("%dx margin", margin))
+		for _, burst := range []bool{false, true} {
+			name := map[bool]string{false: "without burst", true: "with a burst as big as the quota"}[burst]
+			fmt.Fprintf(w, "%-34s %9s %9s\n", name, o.smallest(reqs, target, burst), o.smallest(reqs, target/margin, burst))
+		}
 	}
+	fmt.Fprint(w, caution)
 	if min(s.Threads, s.CPUs) > 2 {
 		fmt.Fprintln(w, "\nnote: the model was compared with a real kernel on 2 processors only; use `check` on your machine")
 	}
@@ -251,20 +288,21 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 // smallest finds the lowest limit that meets the target, in steps of 0.1 CPU.
 // shortcut: halving assumes that a larger limit is never slower; scan every step if that proves wrong.
 func (o options) smallest(reqs []Request, target int64, burst bool) string {
+	use := o.demand(reqs)
 	most := min(o.shape.Threads, o.shape.CPUs) * 10 // never throttles
 	tenths := 1 + sort.Search(most, func(i int) bool {
 		l := Limit{Quota: int64(i+1) * o.periodMS * msec / 10, Period: o.periodMS * msec}
 		if burst {
 			l.Burst = l.Quota
 		}
-		if l.Quota < msec || o.overloaded(o.shape, l) {
+		if l.Quota < msec || overloaded(use, o.shape, l) {
 			return false
 		}
 		out := Simulate(reqs, o.shape, l)
 		return out.Unfinished == 0 && quantile(out.Latency, 0.99) <= target
 	})
 	if tenths > most {
-		return "none: even without throttling it is slower"
+		return "none" // even without throttling it is slower
 	}
 	return fmt.Sprintf("%.1f CPU", float64(tenths)/10)
 }
@@ -295,7 +333,7 @@ func check(o options, reqs []Request, w io.Writer) (int, error) {
 		o.cpuMS = float64(real.Usage) / 1000 / (o.rps * seconds)
 		fmt.Fprintf(w, "measured: %.1f ms of CPU per request at %g requests/s\n", o.cpuMS, o.rps)
 	}
-	if o.overloaded(o.shape, l) {
+	if overloaded(o.demand(nil), o.shape, l) { // check has no trace
 		return 2, errors.New("the described work needs more CPU than the limit allows: check --rps and --cpu-ms")
 	}
 	if reqs, err = o.requests(10 * time.Minute); err != nil {
@@ -304,7 +342,9 @@ func check(o options, reqs []Request, w io.Writer) (int, error) {
 	model := Simulate(reqs, o.shape, l)
 	header(w, l)
 	fmt.Fprintf(w, "%-20s %8.2f %8.2f\n", "CPUs used", float64(real.Usage)/1e6/seconds, o.rps*o.cpuMS/1000)
-	return verdict(w, real, model), nil
+	code := verdict(w, real, model)
+	fmt.Fprintln(w, "response times: not judged, the kernel does not count them")
+	return code, nil
 }
 
 func runBurn(o options, reqs []Request, w io.Writer) (int, error) {
@@ -312,7 +352,7 @@ func runBurn(o options, reqs []Request, w io.Writer) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if o.overloaded(o.shape, l) {
+	if overloaded(o.demand(reqs), o.shape, l) {
 		return 2, errors.New("the described work needs more CPU than there is: the queue would only grow")
 	}
 	before, err := readCounters(o.cgroup)
@@ -333,12 +373,14 @@ func runBurn(o options, reqs []Request, w io.Writer) (int, error) {
 	for _, q := range []float64{0.5, 0.9, 0.99} {
 		fmt.Fprintf(w, "%-20s %8s %8s\n", fmt.Sprintf("p%g", q*100), ms(quantile(latency, q)), ms(quantile(model.Latency, q)))
 	}
+	realP99, modelP99 := quantile(latency, 0.99), quantile(model.Latency, 0.99)
 	if l.Quota == 0 {
-		return 0, nil
+		fmt.Fprintln(w)
+		return latencyVerdict(w, realP99, modelP99), nil
 	}
 	real := after.since(before)
 	fmt.Fprintf(w, "%-20s %8s %8s\n", "throttled CPU time", ms(real.ThrottledTime), ms(model.ThrottledTime))
-	return verdict(w, real, model), nil
+	return max(verdict(w, real, model), latencyVerdict(w, realP99, modelP99)), nil
 }
 
 func header(w io.Writer, l Limit) {
@@ -350,22 +392,34 @@ func header(w io.Writer, l Limit) {
 	fmt.Fprintf(w, "\n\n%-20s %8s %8s\n", "", "real", "model")
 }
 
-const tolerance = 10 // percentage points
+const (
+	tolerance    = 10  // percentage points of throttled periods
+	p99Tolerance = 0.2 // of the real p99
+)
 
-// verdict compares the share of throttled periods.
+// verdict compares the share of throttled periods, and nothing else.
 func verdict(w io.Writer, real Counters, model Outcome) int {
 	a, b := share(real.Throttled, real.Periods), share(model.Throttled, model.Periods)
 	fmt.Fprintf(w, "%-20s %7.0f%% %7.0f%%\n\n", "throttled periods", a, b)
 	switch {
 	case real.Periods < 50:
-		fmt.Fprintf(w, "undecided: only %s of real activity, run it longer\n", count(int(real.Periods), "period"))
+		fmt.Fprintf(w, "throttling: undecided, only %s of real activity, run it longer\n", count(int(real.Periods), "period"))
 	case math.Abs(a-b) <= tolerance:
-		fmt.Fprintf(w, "close: within %d points\n", tolerance)
+		fmt.Fprintf(w, "throttling: close, within %d points\n", tolerance)
 		return 0
 	default:
-		fmt.Fprintf(w, "not close: more than %d points apart. The description does not fit, so do not trust predictions from it\n", tolerance)
+		fmt.Fprintf(w, "throttling: not close, more than %d points apart. Do not trust predictions from this description\n", tolerance)
 	}
 	return 1
+}
+
+func latencyVerdict(w io.Writer, real, model int64) int {
+	word, code := "close", 0
+	if math.Abs(float64(real-model)) > p99Tolerance*float64(real) {
+		word, code = "not close", 1
+	}
+	fmt.Fprintf(w, "p99: %s, the real one is %.1f times the predicted one\n", word, float64(real)/float64(max(model, 1)))
+	return code
 }
 
 func share(part, whole int64) float64 {

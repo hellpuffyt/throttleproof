@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, dir, name, text string) string {
@@ -38,21 +40,52 @@ func TestPredict(t *testing.T) {
 	}
 	// By hand: 0.6 CPU gives 60 ms in the first 30 ms and the other 60 from 100 to 130 ms.
 	// 0.5 CPU needs a third period: 210 ms.
-	if !strings.Contains(out, "without burst                    0.6 CPU") || code != 1 {
-		t.Errorf("exit %d, want 1 and 0.6 CPU in:\n%s", code, out)
+	// The 2x margin asks for 75 ms: 1.0 CPU gives 110 ms, and 1.2 CPU never throttles 120 ms of work.
+	// 1.1 CPU gives 110 ms of work in 55 ms and the last 10 ms from 100 to 105 ms.
+	if !strings.Contains(out, "without burst                        0.6 CPU   1.2 CPU") || code != 1 {
+		t.Errorf("exit %d, want 1, 0.6 CPU and 1.2 CPU in:\n%s", code, out)
 	}
-	if code, _ = call(t, append(base, "--target-p99", "250")...); code != 0 {
-		t.Errorf("exit %d for a target that is met", code)
+	if !strings.Contains(out, "In 27 of 30 real runs p99 was higher than predicted") {
+		t.Errorf("the measured error is missing:\n%s", out)
+	}
+	for target, want := range map[string]int{"439": 1, "440": 0} { // 220 ms with the 2x margin
+		if code, _ = call(t, append(base, "--target-p99", target)...); code != want {
+			t.Errorf("exit %d for a target of %s ms, want %d", code, target, want)
+		}
 	}
 }
 
 func TestOverloadIsSaid(t *testing.T) {
 	code, out := call(t, "predict", "--cpu-ms", "100", "--rps", "6", "--limit", "0.5", "--for", "30s")
-	if code != 0 || !strings.Contains(out, "this limit: 0.5 CPU                cannot keep up") {
+	if code != 1 || !strings.Contains(out, "this limit: 0.5 CPU                cannot keep up") {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	if code, out = call(t, "predict", "--cpu-ms", "100", "--rps", "20", "--limit", "0.5"); code != 2 || !strings.Contains(out, "with or without a limit") {
 		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
+// 90 ms of work every 100 ms for 5 s needs 0.9 CPU. The queue of a 0.5 CPU limit only grows.
+func TestOverloadedTraceIsSaid(t *testing.T) {
+	var b strings.Builder
+	for at := 0; at <= 5000; at += 100 {
+		fmt.Fprintf(&b, "%d,90\n", at)
+	}
+	trace := write(t, t.TempDir(), "over.csv", b.String())
+	code, out := call(t, "predict", "--trace", trace, "--limit", "0.5", "--target-p99", "5000")
+	if code != 1 || !strings.Contains(out, "this limit: 0.5 CPU                cannot keep up") {
+		t.Errorf("exit %d, want 1 and an overload:\n%s", code, out)
+	}
+	if strings.Contains(out, " 0.5 CPU\n") {
+		t.Errorf("recommends a limit that cannot keep up:\n%s", out)
+	}
+}
+
+func TestTraceHeaders(t *testing.T) {
+	for _, head := range []string{"", "at_ms,cpu_ms\n", "arrival_ms,cpu_ms\n", "\ufeffarrival_ms,cpu_ms\r\n", "\ufeff"} {
+		if reqs, err := parseTrace(head + "5,1\n7,2\n"); err != nil || len(reqs) != 2 || reqs[1] != (Request{2 * msec, 2 * msec}) {
+			t.Errorf("header %q: %v %v", head, reqs, err)
+		}
 	}
 }
 
@@ -66,6 +99,8 @@ func TestBadInputIsRefused(t *testing.T) {
 		{"--limit is missing", work},
 		{"kernel refuses", append(work, "--limit", "0.001")},
 		{"--burst-ms must be", append(work, "--limit", "0.5", "--burst-ms", "51")},
+		{"--burst-ms must be", append(work, "--limit", "0.5", "--burst-ms", "18446744073709552")},
+		{"--for must be", append(work, "--limit", "0.5", "--for", "0s")},
 		{"--period-ms must be", append(work, "--limit", "0.5", "--period-ms", "2000")},
 		{"--split must be", append(work, "--limit", "1", "--split", "2")},
 		{"must not be negative", []string{"predict", "--cpu-ms", "NaN", "--rps", "1", "--limit", "1"}},
@@ -128,8 +163,38 @@ func TestVerdict(t *testing.T) {
 		want               string
 	}{{100, 45, 0, "close"}, {100, 30, 0, "close"}, {100, 29, 1, "not close"}, {100, 51, 1, "not close"}, {49, 20, 1, "undecided"}} {
 		var b strings.Builder
-		if code := verdict(&b, Counters{Periods: c.periods, Throttled: c.throttled}, model); code != c.code || !strings.Contains(b.String(), "\n"+c.want) {
+		if code := verdict(&b, Counters{Periods: c.periods, Throttled: c.throttled}, model); code != c.code || !strings.Contains(b.String(), "\nthrottling: "+c.want) {
 			t.Errorf("%v: exit %d\n%s", c, code, b.String())
 		}
+	}
+}
+
+func TestLatencyVerdict(t *testing.T) {
+	for _, c := range []struct {
+		real, model int64
+		code        int
+		want        string
+	}{{1000, 800, 0, "p99: close, the real one is 1.2 times"}, {1000, 790, 1, "p99: not close"}, {1000, 1210, 1, "p99: not close"}, {1653, 223, 1, "not close, the real one is 7.4 times"}} {
+		var b strings.Builder
+		if code := latencyVerdict(&b, c.real, c.model); code != c.code || !strings.Contains(b.String(), c.want) {
+			t.Errorf("%v: exit %d %s", c, code, b.String())
+		}
+	}
+}
+
+// The counters move while check waits, as they would for a running service.
+func TestCheckSaysWhatItDoesNotJudge(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "cpu.max", "50000 100000\n")
+	write(t, dir, "cpu.stat", "usage_usec 0\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\n")
+	next := filepath.Join(dir, "next")
+	write(t, dir, "next", "usage_usec 240000\nnr_periods 100\nnr_throttled 45\nthrottled_usec 9\n")
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_ = os.Rename(next, filepath.Join(dir, "cpu.stat"))
+	}()
+	code, out := call(t, "check", "--cgroup", dir, "--rps", "4", "--cpu-ms", "60", "--threads", "2", "--for", "1s")
+	if code != 0 || !strings.Contains(out, "throttling: close") || !strings.Contains(out, "response times: not judged") {
+		t.Errorf("exit %d:\n%s", code, out)
 	}
 }

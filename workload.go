@@ -38,10 +38,10 @@ func quantile(v []int64, q float64) int64 {
 func parseTrace(text string) ([]Request, error) {
 	var reqs []Request
 	n := 0
-	for line := range strings.Lines(text) {
+	for line := range strings.Lines(strings.TrimPrefix(text, "\ufeff")) {
 		n++
 		line = strings.TrimSpace(line)
-		if line == "" || n == 1 && line == "at_ms,cpu_ms" {
+		if line == "" || n == 1 && (line == "arrival_ms,cpu_ms" || line == "at_ms,cpu_ms") {
 			continue
 		}
 		at, cpu, ok := strings.Cut(line, ",")

@@ -5,7 +5,8 @@
 #   scripts/validate.sh all                                            the runs in docs/validation.md
 #
 # QUOTA_MS 0 means no limit. Needs Go and Docker on cgroup v2. A run with a burst needs --privileged,
-# because Docker has no option for it. The container gets priority over other containers, so that the
+# because Docker has no option for it. That gives the image full access to the Docker host, so use an
+# image you trust. The container gets priority over other containers, so that the
 # comparison is about the limit and not about its neighbours. IMAGE chooses the image: any Linux image with a shell.
 set -eu
 cd "$(dirname "$0")/.."
@@ -21,13 +22,13 @@ run() {
   if [ "$burst" = 0 ]; then
     set -- /w/throttleproof burn "$@"
     if [ "$quota" = 0 ]; then
-      docker run --rm --network none --cpu-shares 100000 -v "$work:/w:ro" "$IMAGE" "$@"
+      docker run --rm --cgroupns private --network none --cpu-shares 100000 -v "$work:/w:ro" "$IMAGE" "$@"
     else
-      docker run --rm --network none --cpu-shares 100000 -v "$work:/w:ro" --cpu-period "${period}000" --cpu-quota "${quota}000" "$IMAGE" "$@"
+      docker run --rm --cgroupns private --network none --cpu-shares 100000 -v "$work:/w:ro" --cpu-period "${period}000" --cpu-quota "${quota}000" "$IMAGE" "$@"
     fi
   else
     # A child group of this container's own group, so that nothing outside it is changed.
-    docker run --rm --network none --cpu-shares 100000 --privileged -v "$work:/w:ro" "$IMAGE" sh -euc '
+    docker run --rm --cgroupns private --network none --cpu-shares 100000 --privileged -v "$work:/w:ro" "$IMAGE" sh -euc '
       cd /sys/fs/cgroup
       mkdir init limited
       echo $$ > init/cgroup.procs

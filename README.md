@@ -1,14 +1,16 @@
 # throttleproof
 
-A container uses 31% of its CPU limit on average, yet one request in a hundred takes four times as long.
+A container can use 31% of its CPU limit on average and still make its slowest requests wait several times as long.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/predict-dark.png">
-  <img src="docs/images/predict-light.png" width="669" alt="throttleproof predict for 120 ms of CPU per request, 1.5 requests per second, 2 threads and a limit of 0.6 CPU. Average use is 31% of the limit. With this limit p99 is 478 ms and 44% of periods are throttled. With no limit p99 is 116 ms. A 60 ms burst gives 378 ms, a 10 ms period 673 ms, one thread 508 ms. The smallest limit for a p99 of 200 ms is 1.2 CPU, or 0.9 CPU with a burst.">
+  <img src="docs/images/predict-light.png" width="775" alt="throttleproof predict for 120 ms of CPU per request, 1.5 requests per second, 2 threads and a limit of 0.6 CPU. Average use is 31% of the limit. Predicted p99: 478 ms with this limit and 44% of periods throttled, 116 ms with no limit, 378 ms with a 60 ms burst, 673 ms with a 10 ms period, 508 ms with one thread. The smallest limit for a p99 of 300 ms is at least 0.9 CPU, or 1.4 CPU with a 2x margin. A note says that in 27 of 30 real runs p99 was higher than predicted.">
 </picture>
 
 throttleproof predicts the added delay for a CPU limit, burst and thread count you have not tried yet, and
-[publishes its error](docs/validation.md) against real kernel counters. It works for limits of Docker, Kubernetes and
+publishes its error against real kernel counters. **It is usually too low:** in 27 of 30 real runs p99 was higher than
+predicted, with a median error of 14% to 52% depending on how busy the machine was
+([details](#how-far-off-is-it)). It works for limits of Docker, Kubernetes and
 systemd, which all use the same Linux quota.
 
 The cause is that Linux gives out the limit in periods of 100 ms. A few busy threads use their share in the first
@@ -29,23 +31,28 @@ go build
 Describe the work, and give the limit you have or plan. This works on any system, not only Linux:
 
 ```sh
-./throttleproof predict --cpu-ms 120 --rps 1.5 --threads 2 --split 2 --limit 0.6 --target-p99 200
+./throttleproof predict --cpu-ms 120 --rps 1.5 --threads 2 --split 2 --limit 0.6 --target-p99 300
 ```
 
 That is 120 ms of CPU time for each request, 1.5 requests per second, and two threads that share each request. The
-answer is the picture above. For this work:
+answer is the picture above. For this work the model predicts that:
 
-- the limit costs 362 ms at p99;
-- a shorter period, a common tip, makes these long requests slower;
-- 1.2 CPU would meet the target, or 0.9 CPU with a burst. "No limit" would too, if you may remove it.
+- the limit adds about 360 ms at p99;
+- a shorter period, a common tip, makes these long requests slower. For this work that was not measured. For other work
+  the median got slower in all three sets, but p99 went both ways;
+- the target needs **at least** 0.9 CPU. That is a lower bound, because real p99 is usually higher than predicted.
+
+The second column aims at half your target. A real p99 was at most twice the prediction in 23 of the 30 runs, so this
+margin helps but promises nothing. When a reviewer ran this work with a limit whose predicted p99 was 138 ms, it
+took 285 and 264 ms on a very busy laptop, and 230 ms with no limit at all.
 
 | Option | Meaning |
 |---|---|
 | `--cpu-ms`, `--rps` | CPU time of one request, and requests per second |
-| `--trace FILE` | Your own requests instead: one `arrival_ms,cpu_ms` per line |
+| `--trace FILE` | Your own requests instead: one `arrival_ms,cpu_ms` per line, with or without that header |
 | `--threads`, `--split` | Worker threads, and how many of them share one request |
 | `--limit`, `--period-ms`, `--burst-ms` | The limit in CPUs (0.6 is Kubernetes' `600m`), its period and burst |
-| `--target-p99 MS` | Also find the smallest limit that meets this. Exit code 1 if yours does not. |
+| `--target-p99 MS` | Also find the smallest limit whose predicted p99 meets this, and the same with a 2x margin. Exit code 1 if yours does not meet it with the margin. |
 | `--cpus` | Processors of the machine, if there are fewer than threads |
 
 `throttleproof predict --help` lists the rest.
@@ -61,10 +68,11 @@ differs from yours), copy the file into the limited container, and run it there 
 
 It measures the CPU time per request, predicts the share of throttled periods, and compares that with the kernel's
 own count. The exit code is 0 if they are within 10 points. If they are not, the description does not fit and you
-should not trust `predict` with it.
+should not trust `predict` with it. **It does not judge response times:** the kernel does not count them.
 
-`burn` goes further: it runs the described work for real and compares response times. This script does it in a
-limited Docker container:
+`burn` goes further: it runs the described work for real and also judges p99, which has to be within 20%. **Do not run it
+in a container that serves users,** because it spends the same CPU quota. This script does it in a limited Docker
+container of its own:
 
 ```sh
 scripts/validate.sh 40 100 0 --cpu-ms 120 --rps 1.5 --threads 2 --split 2
@@ -84,17 +92,17 @@ simplifications.
 
 ## How far off is it?
 
-Thirty runs with a limit were measured against a real kernel, in three sets on one laptop. All of them are in
-[docs/validation.md](docs/validation.md):
+Thirty runs with a limit were measured against a real kernel, in three sets on one laptop. The last two columns count
+pairs of settings for the same work, and say how often the model and one line of arithmetic put the slower p99 first.
 
-| Set | Median error of p99 | Throttled periods within 10 points |
-|---|---|---|
-| A, before the last changes to the model | 14% | 10 of 10 runs |
-| B, final model, busy laptop | 22% | 9 of 10 runs |
-| C, final model, overloaded laptop | 52% | 6 of 10 runs |
+| Set | Median error of p99 | Real p99 / predicted, median | Throttled periods within 10 points | Right order: model | Right order: arithmetic |
+|---|---|---|---|---|---|
+| A, before the last changes to the model | 14% | 1.1 | 10 of 10 runs | 17 of 18 | 12 of 18 |
+| B, final model, busy laptop | 22% | 1.25 | 9 of 10 runs | 13 of 18 | 9 of 18 |
+| C, final model, overloaded laptop | 52% | 2.1 | 6 of 10 runs | 13 of 18 | 11 of 18 |
 
-Predictions are usually too low: p99 was in 27 of the 30 runs, and real requests were slower than the model even
-without a limit. Use them to compare settings, not as a promise.
+So use it to compare settings, not as a promise, and not for an overloaded machine: there it ordered only 4 of 8 pairs
+of limits correctly. [docs/validation.md](docs/validation.md) has every run, and the target that the final model missed.
 
 ## What it does not do
 
@@ -129,9 +137,11 @@ go test ./...
 scripts/faults.sh
 ```
 
-The model has to give answers that were worked out by hand from the kernel's rules. `scripts/faults.sh` puts 16
+The model has to give answers that were worked out by hand from the kernel's rules. `scripts/faults.sh` puts 21
 deliberate faults into a copy, one at a time, and the tests have to notice each one. `scripts/validate.sh all`
-repeats the comparison with a real kernel in about 15 minutes.
+repeats the comparison with a real kernel in about 15 minutes. It gives its containers priority over your others while it
+runs. For runs with a burst it uses `--privileged`, which gives the image full access to the Docker host
+([SECURITY.md](SECURITY.md)).
 
 ## Licence
 

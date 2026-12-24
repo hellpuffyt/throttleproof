@@ -1,7 +1,8 @@
 # Comparison with a real kernel
 
 `burn` ran described work for real in a limited container, and the model got the same requests with the same
-arrival times. All runs of three sets are below. None was left out because of its result.
+arrival times. All runs of three sets are below. None of them was left out because of its
+result. Other runs are listed too.
 
 **Machine:** Linux 6.8.0-117 on arm64, a virtual machine with 2 processors on a laptop, cgroup v2, 24 December 2026.
 Other containers and programs were running the whole time.
@@ -14,18 +15,25 @@ Other containers and programs were running the whole time.
 
 What this shows:
 
-- The target, set before any of these runs, was a median p99 error of at most 20%, and throttled periods within 10
-  points in at least 75% of runs. **The two sets that ran after the model was final miss the p99 part** (22% and
-  52%), and set C misses both. Set A meets it, but it is not a blind test: the model changed after it was measured.
+- The target, set before any of these runs, had three parts: a median p99 error of at most 20%, throttled periods
+  within 10 points in at least 75% of runs, and a smaller p99 error than one line of arithmetic. It ended with "else
+  stop and report". **The two sets that ran after the model was final miss the p99 part** (22% and
+  52%), and set C misses both. Both meet the third part. Set A meets all three, but it is not a blind test:
+  the model changed after it was measured. **The project went on after the miss instead of stopping,** because the
+  model still beats arithmetic and orders settings better. Judge for yourself if that is enough.
 - **Predictions are usually too low.** p99 was too low in 27 of 30 limited runs. The runs without any limit show why:
   their real p99 was also well above the model's, by a median factor of 2.9, because they waited for other
   programs.
 - **Do not trust it on an overloaded machine.** There, waiting for a processor is worse than the limit. In set C,
-  `burn` itself said "not close" in 4 of 10 runs.
-- One line of arithmetic (whole periods to wait, plus the rest of the work) has median errors of 16% / 49% / 62% in
-  set A. It is as good as the model for p50 and much worse for p90 and p99, because it knows no queue.
+  4 of 10 runs were more than 10 points away.
+- One line of arithmetic (whole periods to wait, plus the rest of the work) is as good as the model for p50 and worse
+  for p90 and p99. It is a weak rival there, because it knows no queue and no burst. A reviewer's plain queue without
+  periods had p99 errors of about 62%, 45% and 42%: on the overloaded machine it was better than this model.
+- A `burn` that was "close" in throttling could still be far off in p99: 1653 ms against 223 ms in the worst case. At
+  the time it did not say so. Now it judges both.
 - Throttled CPU time is the weakest prediction, up to 3.3 times too high. `predict` does not print it.
-- A shorter period made 60 ms requests slower at the median, as predicted: 95 to 128 ms in set A.
+- A shorter period made 60 ms requests slower at the median in all sets, as predicted: 95 to 128 ms in set A. p99 went
+  both ways: 342 to 401 ms in A, 1656 to 469 ms in B, 916 to 12434 ms in C.
 
 Limits of this evidence: one kernel, one small machine, artificial work with equal requests, and only 30 to 514
 requests in a run. With so few, p99 is close to the slowest request. Bursts were tested, more than 2 busy processors
@@ -35,6 +43,53 @@ The order of events, because it matters: the model was written first, then set A
 simplified to agree with hand-calculated cases, and its numbers for set A were calculated again. It has no number
 that was fitted to any set. Sets B and C ran after that. In set C the container also had priority over other
 containers, as `scripts/validate.sh` does now.
+
+## Median errors, model and arithmetic
+
+| Set | p50 | p90 | p99 |
+|---|---|---|---|
+| A | 16% / 16% | 9% / 49% | 14% / 62% |
+| B | 28% / 27% | 24% / 51% | 22% / 73% |
+| C | 40% / 49% | 34% / 77% | 52% / 84% |
+
+## Does it order settings correctly?
+
+Pairs of settings for the same work, ordered by p99:
+
+| Set | All pairs: model | All pairs: arithmetic | Pairs of limits only: model | Pairs of limits only: arithmetic |
+|---|---|---|---|---|
+| A | 17 of 18 | 12 of 18 | 8 of 8 | 5 of 8 |
+| B | 13 of 18 | 9 of 18 | 6 of 8 | 4 of 8 |
+| C | 13 of 18 | 11 of 18 | 4 of 8 | 3 of 8 |
+
+On the overloaded machine, the order of two limits was no better than a coin.
+
+## Where the 2x margin comes from
+
+`--target-p99` also shows the limit that meets half the target. The real p99 was at most this many times the prediction:
+
+| Factor | A | B | C | Together |
+|---|---|---|---|---|
+| 1.25 | 10 | 4 | 2 | 16 of 30 |
+| 1.5 | 10 | 7 | 3 | 20 of 30 |
+| 2 | 10 | 8 | 5 | 23 of 30 |
+| 3 | 10 | 8 | 6 | 24 of 30 |
+
+After 2, a larger margin gains almost nothing. The factor was chosen after seeing these runs, so 23 of 30 is not a
+forecast for your machine. The model itself has no margin.
+
+## Runs that are not in the tables
+
+- Three development runs of 15 to 20 seconds with the first version. Real / model p99: 118 / 104, 275 / 254 and
+  266 / 220 ms. Two short ones without a limit: 104 / 31 and 190 / 167 ms.
+- Trials of the script and of container priority, of 4 to 20 seconds. Without a limit, 60 ms requests had a real p99 of
+  151 ms, and of 92 ms with priority. This is why the script now asks for priority.
+- 12 runs without a limit that were to show a quiet machine. The rule was a p90 within 1.25 times the 60 ms of the
+  model. All failed it: 291, 187, 114, 9484, 136, 136, 82, 117, 100, 87, 96 and 111 ms. The laptop was probably asleep
+  during the fourth.
+- One run for the picture in the README and one with a burst from a fresh clone: 704 / 527 and 715 / 427 ms.
+- Three runs by a reviewer on a very busy laptop, 120 ms requests on two threads. Real / model p99: 285 / 138 and
+  264 / 138 ms at 1.2 CPU, 230 / 103 ms with no limit.
 
 ## All runs
 
@@ -103,4 +158,5 @@ Times are real / model, in milliseconds. "Shared" means that two threads share e
 scripts/validate.sh all
 ```
 
-This needs Docker with cgroup v2 and takes about 15 minutes. Exit code 1 means that at least one run was not close.
+This needs Docker with cgroup v2 and takes about 15 minutes. Exit code 1 means that at least one run was not
+close, in throttled periods or in p99. Expect that on a busy machine.

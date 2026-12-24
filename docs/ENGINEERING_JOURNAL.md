@@ -14,7 +14,7 @@ the rival to beat. It was as good for p50 and much worse for p90 and p99. See [v
 - Two deliberate faults were missed at first: nobody woke a throttled processor, and idle periods were counted. Both
   got a new hand-calculated test.
 - Other containers disturbed the measurements. A rule to count only quiet runs was given up, because no run ever
-  passed it. All completed runs are published instead.
+  passed it. All runs of three sets are published instead, and the others are listed.
 
 **Output on macOS, arm64, Go 1.27.3**
 
@@ -42,7 +42,7 @@ caught  every comparison is close
 caught  a short check is trusted
 ```
 
-**Output on Linux 6.8, arm64:** the test program was built on macOS and run in a container.
+**Output on Linux 6.8, arm64, before the review below:** the test program was built on macOS and run in a container.
 
 ```text
 --- PASS: TestPredict (0.04s)
@@ -61,3 +61,52 @@ PASS
 
 **Not tested:** Linux on amd64 (it compiles), Go 1.25, more than 2 busy processors, other kernels, Kubernetes, the
 default image of `scripts/validate.sh` (the runs used `IMAGE=python:3.13-alpine`), and the CI workflow on GitHub.
+
+## 24 December 2026: after an independent review
+
+The reviewer wrote a second simulator from the kernel's rules. It agreed within 1 ms in 12 settings. The numbers were
+right, but what was said about them was not good enough. Changed:
+
+- `--target-p99` gave limits that were too small, without a warning. It now says "at least" and adds a 2x margin.
+- Every `predict` table now states the measured error.
+- `burn` said "close" while p99 was up to 7.4 times off. It now judges p99 too, and `check` says that it cannot.
+- A trace that needs more CPU than the limit got normal numbers and a recommendation. A failing test came first.
+- A trace header as in the README was refused, a huge `--burst-ms` overflowed, and `--for 0s` meant the default. Failing
+  tests came first.
+- `scripts/validate.sh` asks for a private cgroup namespace. It was changed while no container could be started, so the
+  new version has not run yet.
+- [validation.md](validation.md) now has the ranking of settings, the missed target in full and the runs that were
+  left out.
+
+The model was not changed.
+
+**Output on macOS, arm64, Go 1.27.3**
+
+```text
+$ go test -count=1 -cover ./...
+ok  	github.com/hellpuffyt/throttleproof	2.240s	coverage: 85.7% of statements
+$ go test -count=1 -race ./...
+ok  	github.com/hellpuffyt/throttleproof	4.131s
+$ scripts/faults.sh
+caught  the pool is never filled again
+caught  unused quota is saved without a cap
+caught  burst is ignored
+caught  a CPU keeps its unused slice
+caught  returned time is invented
+caught  returned time wakes nobody
+caught  throttled periods are counted as normal
+caught  idle periods are counted
+caught  the queue is skipped when workers go idle together
+caught  threads that share a CPU never take turns
+caught  latency ignores the time in the queue
+caught  a request is done after its first part
+caught  overload is not noticed
+caught  the target is ignored
+caught  every comparison is close
+caught  a short check is trusted
+caught  an overloaded trace gets normal numbers
+caught  the margin is not applied
+caught  a wrong p99 is called close
+caught  check does not say what it leaves out
+caught  the measured error is not shown
+```
