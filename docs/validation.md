@@ -18,7 +18,7 @@ What this shows:
 - The target, set before any of these runs, had three parts: a median p99 error of at most 20%, throttled periods
   within 10 points in at least 75% of runs, and a smaller p99 error than one line of arithmetic. It ended with "else
   stop and report". **The two sets that ran after the model was final miss the p99 part** (22% and
-  52%), and set C misses both. Both meet the third part. Set A meets all three, but it is not a blind test:
+  52%), and set C also misses the second. Both sets meet the third part. Set A meets all three, but it is not a blind test:
   the model changed after it was measured. **The project went on after the miss instead of stopping,** because the
   model still beats arithmetic and orders settings better. Judge for yourself if that is enough.
 - **Predictions are usually too low.** p99 was too low in 27 of 30 limited runs. The runs without any limit show why:
