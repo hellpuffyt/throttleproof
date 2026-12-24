@@ -243,7 +243,7 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 		fmt.Fprintf(w, "  %-32s %s\n", "with a burst as big as the quota", o.smallest(reqs, target, true))
 	}
 	if min(s.Threads, s.CPUs) > 2 {
-		fmt.Fprintln(w, "\nnote: the model was compared with real kernels on 2 processors only; use `check` on your machine")
+		fmt.Fprintln(w, "\nnote: the model was compared with a real kernel on 2 processors only; use `check` on your machine")
 	}
 	return code, nil
 }
