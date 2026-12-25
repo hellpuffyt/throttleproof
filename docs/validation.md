@@ -91,6 +91,7 @@ a reviewer's run missed it with 2.7 times (below). After 2, a larger margin gain
 forecast for your machine. The model itself has no margin.
 
 ## Runs that are not in the tables
+The raw output of the runs in this list was not kept, so these numbers cannot be checked.
 
 - Three development runs of 15 to 20 seconds with the first version. Real / model p99: 118 / 104, 275 / 254 and
   266 / 220 ms. Two short ones without a limit: 104 / 31 and 190 / 167 ms.

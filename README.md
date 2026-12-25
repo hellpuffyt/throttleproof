@@ -19,7 +19,7 @@ milliseconds, and then all wait for the next period.
 
 ## Install
 
-You need [Go](https://go.dev/dl/) 1.25 or later. There are no other dependencies. There is no released version yet.
+You need [Go](https://go.dev/dl/) 1.25 or later. There are no other dependencies.
 
 ```sh
 git clone https://github.com/hellpuffyt/throttleproof.git
