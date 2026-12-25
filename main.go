@@ -188,38 +188,62 @@ func averageUse(reqs []Request) float64 {
 	return float64(total) / float64(reqs[last].At)
 }
 
-// overloaded says whether the work needs more CPU than there is, so that the queue only grows.
-func overloaded(use float64, s Shape, l Limit) bool {
-	room := float64(min(s.Threads, s.CPUs))
+// room is how many CPUs the work can use.
+func room(s Shape, l Limit) float64 {
+	r := float64(min(s.Threads, s.CPUs))
 	if l.Quota > 0 {
-		room = min(room, l.cpus())
+		r = min(r, l.cpus())
 	}
-	return use >= room
+	return r
 }
 
-// demand is the exact average for random arrivals, and the measured one for a trace.
-func (o options) demand(reqs []Request) float64 {
-	if o.trace != "" {
-		return averageUse(reqs)
-	}
-	return o.rps * o.cpuMS / 1000
+// overloaded says whether random arrivals, which never end, need more CPU than there is.
+// The queue then only grows. A trace ends, so there arrivesFaster and tooSmall decide.
+func (o options) overloaded(s Shape, l Limit) bool {
+	return o.trace == "" && o.rps*o.cpuMS/1000 >= room(s, l)
 }
 
-// margin is for advice only and does not touch the model: in 33 of the 41 published runs the real
-// p99 was at most this many times the predicted one. See docs/validation.md.
+// arrivesFaster says whether the work of a trace arrives faster than it can run: over the whole
+// trace, and if always is set also in each half of it, so that a single crowd does not count.
+func (o options) arrivesFaster(reqs []Request, s Shape, l Limit, always bool) bool {
+	end := reqs[len(reqs)-1].At
+	if o.trace == "" || end < 2*o.periodMS*msec { // within a few periods there is no rate yet
+		return false
+	}
+	var early, late int64
+	for _, r := range reqs[:len(reqs)-1] {
+		if r.At < end/2 {
+			early += r.CPU
+		} else {
+			late += r.CPU
+		}
+	}
+	can := room(s, l) * float64(end)
+	if always {
+		return float64(min(early, late)) >= can/2
+	}
+	return float64(early+late) >= can
+}
+
+// tooSmall says whether the limit, and not the machine, is why a trace cannot keep up.
+func (o options) tooSmall(reqs []Request, s Shape, l Limit) bool {
+	return o.arrivesFaster(reqs, s, l, true) && !o.arrivesFaster(reqs, s, Limit{}, true)
+}
+
+// margin is for advice only and does not touch the model: in 33 of the 41 published runs, but only
+// 5 of 10 on an overloaded machine, the real p99 was at most this many times the predicted one.
 const margin = 2
 
 const caution = `
-These are predictions. In 37 of 41 real runs p99 was higher than predicted: 1.1 to 2.1
-times in the median of each set, and 18.6 times at worst. See docs/validation.md.
+These are predictions. In 37 of 41 real runs of 11 settings, p99 was higher than predicted:
+1.1 to 2.1 times in the median of each set, and 18.6 times at worst. See docs/validation.md.
 `
 
 func predict(o options, reqs []Request, w io.Writer) (int, error) {
 	l, s := o.asLimit(), o.shape
-	use := o.demand(reqs)
-	if overloaded(use, s, Limit{}) {
+	if o.overloaded(s, Limit{}) {
 		return 2, fmt.Errorf("the work needs %.2f CPUs, more than %d threads on %d CPUs have, with or without a limit",
-			use, s.Threads, s.CPUs)
+			o.rps*o.cpuMS/1000, s.Threads, s.CPUs)
 	}
 	if o.trace == "" {
 		fmt.Fprintf(w, "%g ms of CPU per request, %g requests/s, ", o.cpuMS, o.rps)
@@ -232,14 +256,23 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 	}
 	fmt.Fprintf(w, "\n%-34s %9s %9s   %s\n", "", "p50", "p99", "throttled periods")
 
+	star := false
 	row := func(name string, s Shape, l Limit) int64 {
 		out := Simulate(reqs, s, l)
-		if overloaded(use, s, l) || out.Unfinished > 0 {
+		switch {
+		case o.overloaded(s, l):
 			fmt.Fprintf(w, "%-34s %s\n", name, "cannot keep up: the queue only grows")
 			return math.MaxInt64
+		case out.Unfinished > 0:
+			fmt.Fprintf(w, "%-34s not finished %s after the last arrival\n", name, time.Duration(drainLimit)*time.Microsecond)
+			return math.MaxInt64
+		}
+		mark := ""
+		if o.arrivesFaster(reqs, s, l, false) {
+			star, mark = true, " *"
 		}
 		p99 := quantile(out.Latency, 0.99)
-		fmt.Fprintf(w, "%-34s %9s %9s   %.0f%%\n", name, ms(quantile(out.Latency, 0.5)), ms(p99), share(out.Throttled, out.Periods))
+		fmt.Fprintf(w, "%-34s %9s %9s   %.0f%%%s\n", name, ms(quantile(out.Latency, 0.5)), ms(p99), share(out.Throttled, out.Periods), mark)
 		return p99
 	}
 	name := fmt.Sprintf("%g CPU", o.limit)
@@ -251,7 +284,7 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 		yours += fmt.Sprintf(", %s burst", ms(l.Burst))
 	}
 	p99 := row("this limit: "+yours, s, l)
-	row("no limit", s, Limit{})
+	free := row("no limit", s, Limit{})
 	if l.Burst < l.Quota {
 		row(fmt.Sprintf("%s, %s burst", name, ms(l.Quota)), s, Limit{l.Quota, l.Period, l.Quota})
 	}
@@ -262,8 +295,12 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 		row(fmt.Sprintf("%s, %s", yours, count(half, "thread")), Shape{half, min(s.Split, half), s.CPUs}, l)
 	}
 
+	if star {
+		fmt.Fprintln(w, "\n* over this trace, work arrives faster than it can run: the times hold for this trace only,\n  and if it went on like this, the queue would keep growing")
+	}
+
 	code := 0
-	if p99 == math.MaxInt64 {
+	if p99 == math.MaxInt64 || o.tooSmall(reqs, s, l) {
 		code = 1
 	}
 	if o.target > 0 {
@@ -277,6 +314,14 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 			name := map[bool]string{false: "without burst", true: "with a burst as big as the quota"}[burst]
 			fmt.Fprintf(w, "%-34s %9s %9s\n", name, o.smallest(reqs, target, burst), o.smallest(reqs, target/margin, burst))
 		}
+		text := func(p99 int64) string {
+			if p99 == math.MaxInt64 {
+				return "none"
+			}
+			return ms(p99)
+		}
+		fmt.Fprintf(w, "with the margin, a predicted p99 has to be %s or less.\nIt is %s with this limit, %s with no limit\n",
+			ms(target/margin), text(p99), text(free))
 	}
 	fmt.Fprint(w, caution)
 	if min(s.Threads, s.CPUs) > 2 {
@@ -288,14 +333,13 @@ func predict(o options, reqs []Request, w io.Writer) (int, error) {
 // smallest finds the lowest limit that meets the target, in steps of 0.1 CPU.
 // shortcut: halving assumes that a larger limit is never slower; scan every step if that proves wrong.
 func (o options) smallest(reqs []Request, target int64, burst bool) string {
-	use := o.demand(reqs)
 	most := min(o.shape.Threads, o.shape.CPUs) * 10 // never throttles
 	tenths := 1 + sort.Search(most, func(i int) bool {
 		l := Limit{Quota: int64(i+1) * o.periodMS * msec / 10, Period: o.periodMS * msec}
 		if burst {
 			l.Burst = l.Quota
 		}
-		if l.Quota < msec || overloaded(use, o.shape, l) {
+		if l.Quota < msec || o.overloaded(o.shape, l) || o.tooSmall(reqs, o.shape, l) {
 			return false
 		}
 		out := Simulate(reqs, o.shape, l)
@@ -333,7 +377,7 @@ func check(o options, reqs []Request, w io.Writer) (int, error) {
 		o.cpuMS = float64(real.Usage) / 1000 / (o.rps * seconds)
 		fmt.Fprintf(w, "measured: %.1f ms of CPU per request at %g requests/s\n", o.cpuMS, o.rps)
 	}
-	if overloaded(o.demand(nil), o.shape, l) { // check has no trace
+	if o.overloaded(o.shape, l) {
 		return 2, errors.New("the described work needs more CPU than the limit allows: check --rps and --cpu-ms")
 	}
 	if reqs, err = o.requests(10 * time.Minute); err != nil {
@@ -343,6 +387,9 @@ func check(o options, reqs []Request, w io.Writer) (int, error) {
 	header(w, l)
 	fmt.Fprintf(w, "%-20s %8.2f %8.2f\n", "CPUs used", float64(real.Usage)/1e6/seconds, o.rps*o.cpuMS/1000)
 	code := verdict(w, real, model)
+	if code != 0 {
+		fmt.Fprintln(w, "first try a longer --for, and the real number of requests per second in that time as --rps")
+	}
 	fmt.Fprintln(w, "response times: not judged, the kernel does not count them")
 	return code, nil
 }
@@ -352,7 +399,7 @@ func runBurn(o options, reqs []Request, w io.Writer) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if overloaded(o.demand(reqs), o.shape, l) {
+	if o.overloaded(o.shape, l) {
 		return 2, errors.New("the described work needs more CPU than there is: the queue would only grow")
 	}
 	before, err := readCounters(o.cgroup)

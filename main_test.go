@@ -45,7 +45,7 @@ func TestPredict(t *testing.T) {
 	if !strings.Contains(out, "without burst                        0.6 CPU   1.2 CPU") || code != 1 {
 		t.Errorf("exit %d, want 1, 0.6 CPU and 1.2 CPU in:\n%s", code, out)
 	}
-	if !strings.Contains(out, "In 37 of 41 real runs p99 was higher than predicted") {
+	if !strings.Contains(out, "In 37 of 41 real runs of 11 settings, p99 was higher than predicted") {
 		t.Errorf("the measured error is missing:\n%s", out)
 	}
 	for target, want := range map[string]int{"439": 1, "440": 0} { // 220 ms with the 2x margin
@@ -65,19 +65,64 @@ func TestOverloadIsSaid(t *testing.T) {
 	}
 }
 
-// 90 ms of work every 100 ms for 5 s needs 0.9 CPU. The queue of a 0.5 CPU limit only grows.
-func TestOverloadedTraceIsSaid(t *testing.T) {
+// steady writes a trace with cpu ms of work every gap ms, up to the last arrival.
+func steady(t *testing.T, gap, last, cpu int) string {
+	t.Helper()
 	var b strings.Builder
-	for at := 0; at <= 5000; at += 100 {
-		fmt.Fprintf(&b, "%d,90\n", at)
+	for at := 0; at <= last; at += gap {
+		fmt.Fprintf(&b, "%d,%d\n", at, cpu)
 	}
-	trace := write(t, t.TempDir(), "over.csv", b.String())
-	code, out := call(t, "predict", "--trace", trace, "--limit", "0.5", "--target-p99", "5000")
-	if code != 1 || !strings.Contains(out, "this limit: 0.5 CPU                cannot keep up") {
-		t.Errorf("exit %d, want 1 and an overload:\n%s", code, out)
+	return write(t, t.TempDir(), "steady.csv", b.String())
+}
+
+const arrivesFaster = "* over this trace, work arrives faster than it can run"
+
+// 90 ms of work every 100 ms for 5 s needs 0.9 CPU. A trace ends, so its times are real numbers, but
+// a limit of 0.5 CPU must not pass or be recommended.
+func TestOverloadedTraceIsSaid(t *testing.T) {
+	code, out := call(t, "predict", "--trace", steady(t, 100, 5000, 90), "--limit", "0.5", "--target-p99", "50000")
+	if code != 1 || !strings.Contains(out, arrivesFaster) || strings.Contains(out, "only grows") {
+		t.Errorf("exit %d, want 1 and a warning about this trace:\n%s", code, out)
 	}
-	if strings.Contains(out, " 0.5 CPU\n") {
-		t.Errorf("recommends a limit that cannot keep up:\n%s", out)
+	if !strings.Contains(out, "without burst                        1.0 CPU   1.0 CPU") {
+		t.Errorf("want 1.0 CPU, the first limit that keeps up:\n%s", out)
+	}
+	if strings.Contains(strings.Split(out, "no limit")[1][:50], "*") {
+		t.Errorf("no limit keeps up, but has a warning:\n%s", out)
+	}
+}
+
+// One long request and a short one 1.2 s later end easily: 1500 ms, and 300 + 10 ms.
+func TestACrowdInATraceIsAnswered(t *testing.T) {
+	crowd := write(t, t.TempDir(), "crowd.csv", "0,1500\n1200,10\n")
+	code, out := call(t, "predict", "--trace", crowd, "--limit", "2")
+	if code != 0 || !strings.Contains(out, "310 ms   1500 ms   0%") || !strings.Contains(out, arrivesFaster) {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	// With 4 threads and 1 CPU, both still end in time. The crowd is over, so the limit can be recommended.
+	code, out = call(t, "predict", "--trace", crowd, "--threads", "4", "--limit", "1", "--target-p99", "3200")
+	if code != 0 || !strings.Contains(out, "without burst                        0.5 CPU   1.0 CPU") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+}
+
+// 90 ms of work every 10 ms for 0.9 s needs 9 CPUs.
+func TestOverloadInAShortTraceIsSaid(t *testing.T) {
+	if code, out := call(t, "predict", "--trace", steady(t, 10, 900, 90), "--limit", "0.5"); code != 0 || !strings.Contains(out, arrivesFaster) {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	// Three requests within 2 ms are one crowd, not a rate.
+	if _, out := call(t, "predict", "--trace", steady(t, 1, 2, 10), "--threads", "4", "--limit", "0.5"); strings.Contains(out, "*") {
+		t.Errorf("a warning without a reason:\n%s", out)
+	}
+}
+
+// No limit gives 120 ms of work on two threads 60 ms. A target of 100 ms with the margin wants 50 ms.
+func TestNoneIsExplained(t *testing.T) {
+	trace := write(t, t.TempDir(), "t.csv", "0,120\n500,120\n")
+	_, out := call(t, "predict", "--trace", trace, "--threads", "2", "--split", "2", "--limit", "1.2", "--target-p99", "100")
+	if !strings.Contains(out, "with the margin, a predicted p99 has to be 50 ms or less.\nIt is 60 ms with this limit, 60 ms with no limit") {
+		t.Errorf("none is not explained:\n%s", out)
 	}
 }
 

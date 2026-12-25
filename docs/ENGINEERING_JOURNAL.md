@@ -110,9 +110,9 @@ caught  check does not say what it leaves out
 caught  the measured error is not shown
 ```
 
-## 25 December 2026: a blind set
+## 25 December 2026: a repeat with the frozen model
 
-Set D ran with the unchanged model and the new `scripts/validate.sh`, without and with a burst. Its rule was written
+Set D repeated the settings of set B, and one more, with the unchanged model and the new `scripts/validate.sh`, without and with a burst. Its rule was written
 first. It met the original target that sets B and C had missed. The laptop slept during 12 runs; these were repeated and
 are listed.
 
@@ -133,6 +133,81 @@ are listed.
 --- PASS: TestIdleCPUHandsBackItsSlice (0.00s)
 --- PASS: TestReturnedTimeWakesAThrottledCPU (0.00s)
 --- PASS: TestNoWorkIsLostAndNoQuotaIsInvented (0.23s)
+--- PASS: TestQuantileIsAValueThatOccurred (0.00s)
+PASS
+```
+
+## 25 December 2026: after a second review
+
+- A short trace with one long request was refused with "the work needs 1.25 CPUs, more than 1 threads have". It ends
+  easily. Traces now always get their numbers, and rows where work arrives faster than it can run get a true warning,
+  also in a trace shorter than a second. Four failing tests came first.
+- The CI job against the kernel was green when the container could not even start its test. It now needs a real
+  verdict, and a test with a false `docker` proves that.
+- The documents claimed too much. They now say that sets C and D had priority, that 41 runs cover 11 settings, that
+  set D is a repeat, and that a limit with the 2x margin missed its target in a reviewer's run.
+
+The model was not changed.
+
+**Output on macOS, arm64, Go 1.27.3**
+
+```text
+$ go test -count=1 -cover ./...
+ok  	github.com/hellpuffyt/throttleproof	2.796s	coverage: 86.0% of statements
+$ go test -count=1 -race ./...
+ok  	github.com/hellpuffyt/throttleproof	5.595s
+$ scripts/kernel-check-test.sh
+caught  a container that could not start its test
+passed  a real result that is not close
+$ scripts/faults.sh
+caught  the pool is never filled again
+caught  unused quota is saved without a cap
+caught  burst is ignored
+caught  a CPU keeps its unused slice
+caught  returned time is invented
+caught  returned time wakes nobody
+caught  throttled periods are counted as normal
+caught  idle periods are counted
+caught  the queue is skipped when workers go idle together
+caught  threads that share a CPU never take turns
+caught  latency ignores the time in the queue
+caught  a request is done after its first part
+caught  overload is not noticed
+caught  the target is ignored
+caught  every comparison is close
+caught  a short check is trusted
+caught  an overloaded trace gets no warning
+caught  a limit that a trace overloads is recommended
+caught  a limit that a trace overloads passes
+caught  a single crowd counts as a steady overload
+caught  a few requests within a period count as a rate
+caught  the margin is not explained
+caught  the margin is not applied
+caught  a wrong p99 is called close
+caught  check does not say what it leaves out
+caught  the measured error is not shown
+```
+
+**Output on Linux 6.8, arm64**
+
+```text
+--- PASS: TestPredict (0.01s)
+--- PASS: TestOverloadIsSaid (0.02s)
+--- PASS: TestOverloadedTraceIsSaid (0.01s)
+--- PASS: TestACrowdInATraceIsAnswered (0.02s)
+--- PASS: TestOverloadInAShortTraceIsSaid (0.01s)
+--- PASS: TestNoneIsExplained (0.00s)
+--- PASS: TestTraceHeaders (0.00s)
+--- PASS: TestBadInputIsRefused (0.00s)
+--- PASS: TestCgroupFiles (0.00s)
+--- PASS: TestCheckNeedsALimitAndRealActivity (1.00s)
+--- PASS: TestVerdict (0.00s)
+--- PASS: TestLatencyVerdict (0.00s)
+--- PASS: TestCheckSaysWhatItDoesNotJudge (1.05s)
+--- PASS: TestHandCalculated (0.00s)
+--- PASS: TestIdleCPUHandsBackItsSlice (0.00s)
+--- PASS: TestReturnedTimeWakesAThrottledCPU (0.00s)
+--- PASS: TestNoWorkIsLostAndNoQuotaIsInvented (0.36s)
 --- PASS: TestQuantileIsAValueThatOccurred (0.00s)
 PASS
 ```

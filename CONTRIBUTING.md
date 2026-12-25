@@ -8,6 +8,7 @@ gofmt -l .
 go vet ./...
 go test ./...
 scripts/faults.sh
+scripts/kernel-check-test.sh
 ```
 
 - A change to `model.go` needs a case in `model_test.go` whose answer you worked out by hand from the

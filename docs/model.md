@@ -22,6 +22,10 @@ throttleproof steps through time, 0.1 ms at a time:
 
 There are no fitted numbers.
 
+A trace ends, so its times are always finite, also when work arrives faster than it can run. `predict` marks such rows
+with `*`. If both halves of the trace overload the limit but not the machine, the limit does not pass and is not
+recommended.
+
 ## What is left out
 
 - **Other work on the machine.** The model assumes that a processor is free for every thread, up to `--cpus`. Real
@@ -45,6 +49,6 @@ There are no fitted numbers.
 - `--split` is more than 1 when one request uses several threads at once: parallel garbage collection, a parallel
   query, a numeric library.
 - `--cpu-ms` is CPU time, not response time. `check` measures it if you leave it out: CPU time used, divided by
-  requests.
+  `--rps` times seconds. So give the rate that really arrived, and measure for minutes.
 - Requests that differ a lot need `--trace`: one line per request with arrival time and CPU time in milliseconds.
   With only an average, p99 is too low.

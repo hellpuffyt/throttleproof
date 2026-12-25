@@ -23,8 +23,11 @@ What this shows:
   - **Sets B and C, on a busy and an overloaded machine, missed the first part** (22% and 52%), and set C also missed
     the second. The project went on instead of stopping, because the model still beat arithmetic and ordered settings
     better.
-  - Set D was measured later, with the same final model. Its rule was written down before: start each run only when
+  - Set D was measured later, with the same final model. It repeats the settings of set B and adds one, so it is a
+    repeat with a frozen model and not a test on new work. Its rule was written down before: start each run only when
     the load is below 12, publish every run, and repeat only those that the laptop slept through. **It met all three parts.**
+    That depends on leaving out the 12 runs that the laptop slept through: with them added, the median p99 error is
+    16%, and with first attempts instead of their repeats it is 23.5%, which misses the target.
 - So the error depends on how busy the machine is. This is one laptop: `check` and `burn` tell you about yours.
 - **Predictions are usually too low.** p99 was too low in 37 of 41 limited runs. The runs without any limit show why:
   their real p99 was also well above the model's, by a median factor of 2.8, because they waited for other
@@ -40,7 +43,8 @@ What this shows:
 - A shorter period made 60 ms requests slower at the median in all sets, as predicted: 95 to 128 ms in set A. p99 went
   both ways: 342 to 401 ms in A, 1656 to 469 ms in B, 916 to 12434 ms in C, 338 to 434 ms in D.
 
-Limits of this evidence: one kernel, one small machine, artificial work with equal requests, and only 30 to 514
+Limits of this evidence: 41 limited runs, but only 11 different settings; sets C and D had priority over other
+containers, which a normal service does not have; one kernel, one small machine, artificial work with equal requests, and only 30 to 514
 requests in a run. With so few, p99 is close to the slowest request. Bursts were tested, more than 2 busy processors
 were not. A third attempt that would only count runs on a calm machine found no calm moment in 2.5 hours.
 
@@ -82,7 +86,8 @@ On the overloaded machine, the order of two limits was no better than a coin.
 | 2 | 10 of 10 | 8 of 10 | 5 of 10 | 10 of 11 | 33 of 41 |
 | 3 | 10 of 10 | 8 of 10 | 6 of 10 | 11 of 11 | 35 of 41 |
 
-The factor 2 was chosen after sets A to C and before set D. After 2, a larger margin gains little. It is not a
+The factor 2 was chosen after sets A to C and before set D. On the overloaded machine it covered half of the runs, and
+a reviewer's run missed it with 2.7 times (below). After 2, a larger margin gains little. It is not a
 forecast for your machine. The model itself has no margin.
 
 ## Runs that are not in the tables
@@ -100,8 +105,9 @@ forecast for your machine. The model itself has no margin.
 - 12 runs of set D during which the laptop slept. They took 151 to 4135 seconds instead of about 52, so they were
   repeated, as the rule says. Three were of 40 of 100 ms with two threads, model p99 193 ms: 596, 325 and 225 ms. Nine
   were of the same with one thread, model 180 ms: 199, 1586, 209, 214, 204, 411, 389, 197 and 258 ms.
-- Three runs by a reviewer on a very busy laptop, 120 ms requests on two threads. Real / model p99: 285 / 138 and
-  264 / 138 ms at 1.2 CPU, 230 / 103 ms with no limit.
+- Five runs by a reviewer, without priority, of 120 ms requests on two threads. Real / model p99 on a very busy laptop
+  (load 34 to 43): 285 / 138 and 264 / 138 ms at 1.2 CPU, 230 / 103 ms with no limit. At a load of about 13: 658 / 527
+  ms at 0.4 CPU, and 342 / 128 ms at 1.4 CPU. That last limit was the advice with the 2x margin for a target of 300 ms.
 
 ## All runs
 
