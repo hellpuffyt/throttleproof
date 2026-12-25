@@ -205,12 +205,12 @@ func (o options) demand(reqs []Request) float64 {
 	return o.rps * o.cpuMS / 1000
 }
 
-// margin is for advice only and does not touch the model: in 23 of the 30 published runs the real
+// margin is for advice only and does not touch the model: in 33 of the 41 published runs the real
 // p99 was at most this many times the predicted one. See docs/validation.md.
 const margin = 2
 
 const caution = `
-These are predictions. In 27 of 30 real runs p99 was higher than predicted: 1.1 to 2.1
+These are predictions. In 37 of 41 real runs p99 was higher than predicted: 1.1 to 2.1
 times in the median of each set, and 18.6 times at worst. See docs/validation.md.
 `
 

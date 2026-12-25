@@ -45,7 +45,7 @@ func TestPredict(t *testing.T) {
 	if !strings.Contains(out, "without burst                        0.6 CPU   1.2 CPU") || code != 1 {
 		t.Errorf("exit %d, want 1, 0.6 CPU and 1.2 CPU in:\n%s", code, out)
 	}
-	if !strings.Contains(out, "In 27 of 30 real runs p99 was higher than predicted") {
+	if !strings.Contains(out, "In 37 of 41 real runs p99 was higher than predicted") {
 		t.Errorf("the measured error is missing:\n%s", out)
 	}
 	for target, want := range map[string]int{"439": 1, "440": 0} { // 220 ms with the 2x margin

@@ -73,8 +73,7 @@ right, but what was said about them was not good enough. Changed:
 - A trace that needs more CPU than the limit got normal numbers and a recommendation. A failing test came first.
 - A trace header as in the README was refused, a huge `--burst-ms` overflowed, and `--for 0s` meant the default. Failing
   tests came first.
-- `scripts/validate.sh` asks for a private cgroup namespace. It was changed while no container could be started, so the
-  new version has not run yet.
+- `scripts/validate.sh` asks for a private cgroup namespace. It also makes the container read-only.
 - [validation.md](validation.md) now has the ranking of settings, the missed target in full and the runs that were
   left out.
 
@@ -109,4 +108,31 @@ caught  the margin is not applied
 caught  a wrong p99 is called close
 caught  check does not say what it leaves out
 caught  the measured error is not shown
+```
+
+## 25 December 2026: a blind set
+
+Set D ran with the unchanged model and the new `scripts/validate.sh`, without and with a burst. Its rule was written
+first. It met the original target that sets B and C had missed. The laptop slept during 12 runs; these were repeated and
+are listed.
+
+**Output on Linux 6.8, arm64**
+
+```text
+--- PASS: TestPredict (0.00s)
+--- PASS: TestOverloadIsSaid (0.01s)
+--- PASS: TestOverloadedTraceIsSaid (0.01s)
+--- PASS: TestTraceHeaders (0.00s)
+--- PASS: TestBadInputIsRefused (0.00s)
+--- PASS: TestCgroupFiles (0.00s)
+--- PASS: TestCheckNeedsALimitAndRealActivity (1.00s)
+--- PASS: TestVerdict (0.00s)
+--- PASS: TestLatencyVerdict (0.00s)
+--- PASS: TestCheckSaysWhatItDoesNotJudge (1.03s)
+--- PASS: TestHandCalculated (0.00s)
+--- PASS: TestIdleCPUHandsBackItsSlice (0.00s)
+--- PASS: TestReturnedTimeWakesAThrottledCPU (0.00s)
+--- PASS: TestNoWorkIsLostAndNoQuotaIsInvented (0.23s)
+--- PASS: TestQuantileIsAValueThatOccurred (0.00s)
+PASS
 ```

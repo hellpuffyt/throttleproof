@@ -4,12 +4,12 @@ A container can use 31% of its CPU limit on average and still make its slowest r
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/predict-dark.png">
-  <img src="docs/images/predict-light.png" width="775" alt="throttleproof predict for 120 ms of CPU per request, 1.5 requests per second, 2 threads and a limit of 0.6 CPU. Average use is 31% of the limit. Predicted p99: 478 ms with this limit and 44% of periods throttled, 116 ms with no limit, 378 ms with a 60 ms burst, 673 ms with a 10 ms period, 508 ms with one thread. The smallest limit for a p99 of 300 ms is at least 0.9 CPU, or 1.4 CPU with a 2x margin. A note says that in 27 of 30 real runs p99 was higher than predicted.">
+  <img src="docs/images/predict-light.png" width="775" alt="throttleproof predict for 120 ms of CPU per request, 1.5 requests per second, 2 threads and a limit of 0.6 CPU. Average use is 31% of the limit. Predicted p99: 478 ms with this limit and 44% of periods throttled, 116 ms with no limit, 378 ms with a 60 ms burst, 673 ms with a 10 ms period, 508 ms with one thread. The smallest limit for a p99 of 300 ms is at least 0.9 CPU, or 1.4 CPU with a 2x margin. A note says that in 37 of 41 real runs p99 was higher than predicted.">
 </picture>
 
 throttleproof predicts the added delay for a CPU limit, burst and thread count you have not tried yet, and
-publishes its error against real kernel counters. **It is usually too low:** in 27 of 30 real runs p99 was higher than
-predicted, with a median error of 14% to 52% depending on how busy the machine was
+publishes its error against real kernel counters. **It is usually too low:** in 37 of 41 real runs p99 was higher than
+predicted. The median error was 14% on a moderately busy machine and up to 52% on an overloaded one
 ([details](#how-far-off-is-it)). It works for limits of Docker, Kubernetes and
 systemd, which all use the same Linux quota.
 
@@ -39,12 +39,12 @@ answer is the picture above. For this work the model predicts that:
 
 - the limit adds about 360 ms at p99;
 - a shorter period, a common tip, makes these long requests slower. For this work that was not measured. For other work
-  the median got slower in all three sets, but p99 went both ways;
+  the median got slower in all four sets, but p99 went both ways;
 - the target needs **at least** 0.9 CPU. That is a lower bound, because real p99 is usually higher than predicted.
 
-The second column aims at half your target. A real p99 was at most twice the prediction in 23 of the 30 runs, so this
-margin helps but promises nothing. When a reviewer ran this work with a limit whose predicted p99 was 138 ms, it
-took 285 and 264 ms on a very busy laptop, and 230 ms with no limit at all.
+The second column aims at half your target. A real p99 was at most twice the prediction in 33 of the 41 runs, so this
+margin helps but promises nothing. With a limit of 1.2 CPU this work has a
+predicted p99 of 138 ms. The real one was 199 ms on a moderately busy laptop, and 285 and 264 ms on a very busy one.
 
 | Option | Meaning |
 |---|---|
@@ -80,7 +80,7 @@ scripts/validate.sh 40 100 0 --cpu-ms 120 --rps 1.5 --threads 2 --split 2
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/kernel-dark.png">
-  <img src="docs/images/kernel-light.png" width="784" alt="scripts/validate.sh with a limit of 40 ms every 100 ms, 47 requests. Real against model: p50 298 and 207 ms, p90 529 and 423 ms, p99 704 and 527 ms, throttled CPU time 10365 and 14415 ms, throttled periods 62% and 61%. Verdict: close, within 10 points.">
+  <img src="docs/images/kernel-light.png" width="784" alt="scripts/validate.sh with a limit of 40 ms every 100 ms, 47 requests. Real against model: p50 258 and 207 ms, p90 499 and 423 ms, p99 597 and 527 ms, throttled CPU time 14916 and 14415 ms, throttled periods 65% and 61%. Throttling is close, within 10 points. p99 is close, the real one is 1.1 times the predicted one.">
 </picture>
 
 ## How it works
@@ -92,7 +92,7 @@ simplifications.
 
 ## How far off is it?
 
-Thirty runs with a limit were measured against a real kernel, in three sets on one laptop. The last two columns count
+Forty-one runs with a limit were measured against a real kernel, in four sets on one laptop. The last two columns count
 pairs of settings for the same work, and say how often the model and one line of arithmetic put the slower p99 first.
 
 | Set | Median error of p99 | Real p99 / predicted, median | Throttled periods within 10 points | Right order: model | Right order: arithmetic |
@@ -100,9 +100,11 @@ pairs of settings for the same work, and say how often the model and one line of
 | A, before the last changes to the model | 14% | 1.1 | 10 of 10 runs | 17 of 18 | 12 of 18 |
 | B, final model, busy laptop | 22% | 1.25 | 9 of 10 runs | 13 of 18 | 9 of 18 |
 | C, final model, overloaded laptop | 52% | 2.1 | 6 of 10 runs | 13 of 18 | 11 of 18 |
+| D, final model, each run started at moderate load | 14% | 1.1 | 11 of 11 runs | 21 of 22 | 16 of 22 |
 
 So use it to compare settings, not as a promise, and not for an overloaded machine: there it ordered only 4 of 8 pairs
-of limits correctly. [docs/validation.md](docs/validation.md) has every run, and the target that the final model missed.
+of limits correctly. [docs/validation.md](docs/validation.md) has every run,
+and the target that sets B and C missed.
 
 ## What it does not do
 
@@ -139,7 +141,7 @@ scripts/faults.sh
 
 The model has to give answers that were worked out by hand from the kernel's rules. `scripts/faults.sh` puts 21
 deliberate faults into a copy, one at a time, and the tests have to notice each one. `scripts/validate.sh all`
-repeats the comparison with a real kernel in about 15 minutes. It gives its containers priority over your others while it
+repeats the comparison with a real kernel in about 16 minutes. It gives its containers priority over your others while it
 runs. For runs with a burst it uses `--privileged`, which gives the image full access to the Docker host
 ([SECURITY.md](SECURITY.md)).
 

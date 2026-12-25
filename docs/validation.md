@@ -1,10 +1,10 @@
 # Comparison with a real kernel
 
 `burn` ran described work for real in a limited container, and the model got the same requests with the same
-arrival times. All runs of three sets are below. None of them was left out because of its
+arrival times. All runs of four sets are below. None of them was left out because of its
 result. Other runs are listed too.
 
-**Machine:** Linux 6.8.0-117 on arm64, a virtual machine with 2 processors on a laptop, cgroup v2, 24 December 2026.
+**Machine:** Linux 6.8.0-117 on arm64, a virtual machine with 2 processors on a laptop, cgroup v2, 24 and 25 December 2026.
 Other containers and programs were running the whole time.
 
 | Set | Load of the 10-core laptop | Limited runs | Median error of p50 / p90 / p99 | Largest error of p99 | Throttled periods within 10 points |
@@ -12,17 +12,22 @@ Other containers and programs were running the whole time.
 | A | not logged; 5 shortly before | 10 | 16% / 9% / 14% | 36% | 10 of 10 |
 | B | up to 35 | 10 | 28% / 24% / 22% | 82% | 9 of 10 |
 | C | 11 to 42 | 10 | 40% / 34% / 52% | 95% | 6 of 10 |
+| D | 4 to 12 at the start, 4 to 21 at the end | 11 | 23% / 19% / 14% | 54% | 11 of 11 |
 
 What this shows:
 
 - The target, set before any of these runs, had three parts: a median p99 error of at most 20%, throttled periods
   within 10 points in at least 75% of runs, and a smaller p99 error than one line of arithmetic. It ended with "else
-  stop and report". **The two sets that ran after the model was final miss the p99 part** (22% and
-  52%), and set C also misses the second. Both sets meet the third part. Set A meets all three, but it is not a blind test:
-  the model changed after it was measured. **The project went on after the miss instead of stopping,** because the
-  model still beats arithmetic and orders settings better. Judge for yourself if that is enough.
-- **Predictions are usually too low.** p99 was too low in 27 of 30 limited runs. The runs without any limit show why:
-  their real p99 was also well above the model's, by a median factor of 2.9, because they waited for other
+  stop and report".
+  - Set A met all three, but it is not a blind test: the model changed after it was measured.
+  - **Sets B and C, on a busy and an overloaded machine, missed the first part** (22% and 52%), and set C also missed
+    the second. The project went on instead of stopping, because the model still beat arithmetic and ordered settings
+    better.
+  - Set D was measured later, with the same final model. Its rule was written down before: start each run only when
+    the load is below 12, publish every run, and repeat only those that the laptop slept through. **It met all three parts.**
+- So the error depends on how busy the machine is. This is one laptop: `check` and `burn` tell you about yours.
+- **Predictions are usually too low.** p99 was too low in 37 of 41 limited runs. The runs without any limit show why:
+  their real p99 was also well above the model's, by a median factor of 2.8, because they waited for other
   programs.
 - **Do not trust it on an overloaded machine.** There, waiting for a processor is worse than the limit. In set C,
   4 of 10 runs were more than 10 points away.
@@ -33,7 +38,7 @@ What this shows:
   the time it did not say so. Now it judges both.
 - Throttled CPU time is the weakest prediction, up to 3.3 times too high. `predict` does not print it.
 - A shorter period made 60 ms requests slower at the median in all sets, as predicted: 95 to 128 ms in set A. p99 went
-  both ways: 342 to 401 ms in A, 1656 to 469 ms in B, 916 to 12434 ms in C.
+  both ways: 342 to 401 ms in A, 1656 to 469 ms in B, 916 to 12434 ms in C, 338 to 434 ms in D.
 
 Limits of this evidence: one kernel, one small machine, artificial work with equal requests, and only 30 to 514
 requests in a run. With so few, p99 is close to the slowest request. Bursts were tested, more than 2 busy processors
@@ -41,8 +46,8 @@ were not. A third attempt that would only count runs on a calm machine found no 
 
 The order of events, because it matters: the model was written first, then set A was measured. Later the model was
 simplified to agree with hand-calculated cases, and its numbers for set A were calculated again. It has no number
-that was fitted to any set. Sets B and C ran after that. In set C the container also had priority over other
-containers, as `scripts/validate.sh` does now.
+that was fitted to any set. Sets B, C and D ran after that. In sets C and D the container also had priority over
+other containers, as `scripts/validate.sh` gives it now.
 
 ## Median errors, model and arithmetic
 
@@ -51,6 +56,7 @@ containers, as `scripts/validate.sh` does now.
 | A | 16% / 16% | 9% / 49% | 14% / 62% |
 | B | 28% / 27% | 24% / 51% | 22% / 73% |
 | C | 40% / 49% | 34% / 77% | 52% / 84% |
+| D | 23% / 22% | 19% / 50% | 14% / 70% |
 
 ## Does it order settings correctly?
 
@@ -61,6 +67,7 @@ Pairs of settings for the same work, ordered by p99:
 | A | 17 of 18 | 12 of 18 | 8 of 8 | 5 of 8 |
 | B | 13 of 18 | 9 of 18 | 6 of 8 | 4 of 8 |
 | C | 13 of 18 | 11 of 18 | 4 of 8 | 3 of 8 |
+| D | 21 of 22 | 16 of 22 | 11 of 11 | 8 of 11 |
 
 On the overloaded machine, the order of two limits was no better than a coin.
 
@@ -68,14 +75,14 @@ On the overloaded machine, the order of two limits was no better than a coin.
 
 `--target-p99` also shows the limit that meets half the target. The real p99 was at most this many times the prediction:
 
-| Factor | A | B | C | Together |
-|---|---|---|---|---|
-| 1.25 | 10 | 4 | 2 | 16 of 30 |
-| 1.5 | 10 | 7 | 3 | 20 of 30 |
-| 2 | 10 | 8 | 5 | 23 of 30 |
-| 3 | 10 | 8 | 6 | 24 of 30 |
+| Factor | A | B | C | D | Together |
+|---|---|---|---|---|---|
+| 1.25 | 10 of 10 | 4 of 10 | 2 of 10 | 7 of 11 | 23 of 41 |
+| 1.5 | 10 of 10 | 7 of 10 | 3 of 10 | 10 of 11 | 30 of 41 |
+| 2 | 10 of 10 | 8 of 10 | 5 of 10 | 10 of 11 | 33 of 41 |
+| 3 | 10 of 10 | 8 of 10 | 6 of 10 | 11 of 11 | 35 of 41 |
 
-After 2, a larger margin gains almost nothing. The factor was chosen after seeing these runs, so 23 of 30 is not a
+The factor 2 was chosen after sets A to C and before set D. After 2, a larger margin gains little. It is not a
 forecast for your machine. The model itself has no margin.
 
 ## Runs that are not in the tables
@@ -87,7 +94,12 @@ forecast for your machine. The model itself has no margin.
 - 12 runs without a limit that were to show a quiet machine. The rule was a p90 within 1.25 times the 60 ms of the
   model. All failed it: 291, 187, 114, 9484, 136, 136, 82, 117, 100, 87, 96 and 111 ms. The laptop was probably asleep
   during the fourth.
-- One run for the picture in the README and one with a burst from a fresh clone: 704 / 527 and 715 / 427 ms.
+- An earlier picture for the README, a run with a burst from a fresh clone, and a 10 second trial before set D: 704 /
+  527, 715 / 427 and 520 / 427 ms.
+- The picture that the README shows now: 597 / 527 ms.
+- 12 runs of set D during which the laptop slept. They took 151 to 4135 seconds instead of about 52, so they were
+  repeated, as the rule says. Three were of 40 of 100 ms with two threads, model p99 193 ms: 596, 325 and 225 ms. Nine
+  were of the same with one thread, model 180 ms: 199, 1586, 209, 214, 204, 411, 389, 197 and 258 ms.
 - Three runs by a reviewer on a very busy laptop, 120 ms requests on two threads. Real / model p99: 285 / 138 and
   264 / 138 ms at 1.2 CPU, 230 / 103 ms with no limit.
 
@@ -152,11 +164,31 @@ Times are real / model, in milliseconds. "Shared" means that two threads share e
 | 25 ms, 10/s, 2 threads | 40 of 100 ms | 60 / 25 | 168 / 138 | 344 / 193 | 41% / 38% | 13.0 / 14.1 s |
 | 25 ms, 10/s, 1 thread | 40 of 100 ms | 60 / 25 | 181 / 118 | 659 / 180 | 40% / 37% | 6.7 / 7.1 s |
 
+### Set D: 50 seconds for each run, with priority, started at moderate load
+
+| Work | Limit | p50 | p90 | p99 | Throttled periods | Throttled CPU time |
+|---|---|---|---|---|---|---|
+| 120 ms, 1.5/s, 2 threads, shared | none | 71 / 60 | 148 / 60 | 315 / 103 |  |  |
+| 120 ms, 1.5/s, 2 threads, shared | 40 of 100 ms | 282 / 200 | 682 / 418 | 967 / 740 | 59% / 60% | 16.2 / 22.9 s |
+| 120 ms, 1.5/s, 2 threads, shared | 40 of 100 ms, burst 40 | 170 / 102 | 419 / 318 | 743 / 640 | 47% / 41% | 11.2 / 10.7 s |
+| 120 ms, 1.5/s, 2 threads, shared | 80 of 100 ms | 115 / 89 | 204 / 132 | 472 / 223 | 30% / 29% | 4.5 / 4.9 s |
+| 60 ms, 4/s, 2 threads | none | 65 / 60 | 99 / 60 | 151 / 60 |  |  |
+| 60 ms, 4/s, 2 threads | 50 of 100 ms | 105 / 102 | 244 / 221 | 338 / 296 | 42% / 45% | 7.9 / 12.0 s |
+| 60 ms, 4/s, 2 threads | 5 of 10 ms | 148 / 113 | 313 / 255 | 434 / 670 | 85% / 89% | 14.8 / 18.2 s |
+| 200 ms, 1/s, 2 threads, shared | none | 137 / 100 | 269 / 100 | 447 / 174 |  |  |
+| 200 ms, 1/s, 2 threads, shared | 50 of 100 ms | 349 / 321 | 650 / 562 | 847 / 786 | 66% / 66% | 19.5 / 22.2 s |
+| 200 ms, 1/s, 2 threads, shared | 50 of 100 ms, burst 50 | 259 / 221 | 541 / 462 | 720 / 686 | 53% / 52% | 10.9 / 14.1 s |
+| 200 ms, 1/s, 2 threads, shared | 100 of 100 ms | 175 / 148 | 254 / 204 | 450 / 322 | 26% / 35% | 2.9 / 5.0 s |
+| 25 ms, 10/s, 2 threads | none | 27 / 25 | 48 / 25 | 70 / 33 |  |  |
+| 25 ms, 10/s, 2 threads | 40 of 100 ms | 41 / 25 | 150 / 138 | 209 / 193 | 38% / 38% | 13.2 / 14.1 s |
+| 25 ms, 10/s, 1 thread | 40 of 100 ms | 36 / 25 | 133 / 118 | 195 / 180 | 36% / 37% | 7.3 / 7.1 s |
+| 120 ms, 1.5/s, 2 threads, shared | 120 of 100 ms | 64 / 60 | 95 / 60 | 199 / 138 | 5% / 4% | 0.3 / 0.3 s |
+
 ## Repeat it
 
 ```sh
 scripts/validate.sh all
 ```
 
-This needs Docker with cgroup v2 and takes about 15 minutes. Exit code 1 means that at least one run was not
+This needs Docker with cgroup v2 and takes about 16 minutes. Exit code 1 means that at least one run was not
 close, in throttled periods or in p99. Expect that on a busy machine.

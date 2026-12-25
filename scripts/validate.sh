@@ -22,13 +22,13 @@ run() {
   if [ "$burst" = 0 ]; then
     set -- /w/throttleproof burn "$@"
     if [ "$quota" = 0 ]; then
-      docker run --rm --cgroupns private --network none --cpu-shares 100000 -v "$work:/w:ro" "$IMAGE" "$@"
+      docker run --rm --cgroupns private --network none --read-only --tmpfs /tmp --cpu-shares 100000 -v "$work:/w:ro" "$IMAGE" "$@"
     else
-      docker run --rm --cgroupns private --network none --cpu-shares 100000 -v "$work:/w:ro" --cpu-period "${period}000" --cpu-quota "${quota}000" "$IMAGE" "$@"
+      docker run --rm --cgroupns private --network none --read-only --tmpfs /tmp --cpu-shares 100000 -v "$work:/w:ro" --cpu-period "${period}000" --cpu-quota "${quota}000" "$IMAGE" "$@"
     fi
   else
     # A child group of this container's own group, so that nothing outside it is changed.
-    docker run --rm --cgroupns private --network none --cpu-shares 100000 --privileged -v "$work:/w:ro" "$IMAGE" sh -euc '
+    docker run --rm --cgroupns private --network none --read-only --tmpfs /tmp --cpu-shares 100000 --privileged -v "$work:/w:ro" "$IMAGE" sh -euc '
       cd /sys/fs/cgroup
       mkdir init limited
       echo $$ > init/cgroup.procs

@@ -12,3 +12,4 @@
 0 100 0 --cpu-ms 25 --rps 10 --threads 2 --for 50s
 40 100 0 --cpu-ms 25 --rps 10 --threads 2 --for 50s
 40 100 0 --cpu-ms 25 --rps 10 --threads 1 --for 50s
+120 100 0 --cpu-ms 120 --rps 1.5 --threads 2 --split 2 --for 50s
